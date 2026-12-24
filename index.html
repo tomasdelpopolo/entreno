@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>Mi entreno</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:#eef0f2;--card:#fff;--ink:#17202a;--mut:#566270;--line:#d5dae0}
+@media(prefers-color-scheme:dark){:root{--bg:#14181d;--card:#1d232a;--ink:#eef1f4;--mut:#a3aeba;--line:#323b45}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 Barlow,system-ui,sans-serif}
+main{max-width:600px;margin:auto;padding:16px}
+h1,h2,h3{font-family:"Barlow Condensed",sans-serif;margin:8px 0}h1{font-size:40px}
+p,small{color:var(--mut)}
+input,textarea,button,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:9px;max-width:100%}
+button{cursor:pointer;font-weight:600}
+.row{display:flex;gap:6px;margin:6px 0;align-items:center;flex-wrap:wrap}.row>button{flex:1}
+.on{background:var(--ink);color:var(--bg)}
+.days{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin:12px 0}
+.days button{aspect-ratio:1;border-radius:50%;border:4px solid var(--c);padding:0}
+.days .on{background:var(--c);color:#fff}
+.card{background:var(--card);border-top:6px solid var(--c,#2367b8);border-radius:6px;padding:12px;margin:12px 0}
+.set input{width:90px}textarea{width:100%}
+svg{width:100%;height:auto}
+</style></head><body><main id="app">Cargando…</main>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {initializeFirestore,persistentLocalCache,doc,getDoc,getDocs,setDoc,deleteDoc,collection} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+// PEGÁ ACÁ la configuración de tu proyecto de Firebase
+const config={apiKey:"AIzaSyBT1IMURzg_LA8nwGvFqO9Ni-B6_wYwr_g",authDomain:"mi-entreno-78ad0.firebaseapp.com",projectId:"mi-entreno-78ad0",appId:"1:11501710098:web:300b5f00a9caa44eb2a1cb"};
+
+const fb=initializeApp(config),auth=getAuth(fb),db=initializeFirestore(fb,{localCache:persistentLocalCache()});
+const COL=['#c62f36','#2367b8','#a87b00','#23804a','#c62f36','#2367b8','#23804a'],DN=['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
+const mk=(name,txt,run)=>({name,run:!!run,ex:txt.split(';').join('\n')});
+const BASE=[
+mk('Torso A','Press banca | 4x4-6;Jalón unilateral | 2x8-12;Peck deck | 2x10-12;Remo unilateral | 2x8-12;Flexiones | 2x máx'),
+mk('Pierna A','Peso muerto rumano | 2x8;Estocadas | 3x8-10;Búlgaras | 2x8-10;Extensión de cuádriceps | 2x12-15;Gemelos | 3x12-15'),
+mk('Brazo','Bíceps en polea | 2x10-12;Extensión de tríceps | 2x10-12;Predicador en polea | 2x10-12;Rompecráneos en polea | 2x10-12;Curl martillo | 2x10-12;Elevaciones laterales | 2x12-15'),
+mk('Trote intenso','400 m | 5 o 6, pausa 90 s',1),
+mk('Torso B','Dominadas | 3x máx-1;Press inclinado | 3x8-10;Press militar | 2x8-10;Remo en polea | 2x8-10;Laterales en polea | 2x12-15'),
+mk('Pierna B','Estocadas | 3x8-10;Búlgaras | 2x8-10;Peso muerto rumano | 3x8;Curl femoral en polea | 2x12;Gemelos | 3x12-15'),
+mk('Trote suave','Trote | 25-35 min',1)];
+
+const app=document.getElementById('app');
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const wd=s=>(new Date(s+'T12:00').getDay()+6)%7;
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let user,routine,logs={},tab='train',date=today(),day=wd(date),pick='Press banca',msg='';
+const ref=(...p)=>doc(db,'users',user.uid,...p);
+const fail=e=>alert('No se pudo guardar: '+e.message);
+const parse=t=>t.split('\n').filter(l=>l.trim()).map(l=>{const[n,p='']=l.split('|');return{n:n.trim(),p:p.trim()}});
+
+onAuthStateChanged(auth,async u=>{
+ user=u;logs={};
+ if(!u){app.innerHTML='<h1>Mi entreno</h1><p>Registrá tus series y mirá cómo progresás.</p><button id="in">Entrar con Google</button>';
+  document.getElementById('in').onclick=()=>signInWithPopup(auth,new GoogleAuthProvider()).catch(e=>alert(e.message));return}
+ try{
+  const r=await getDoc(ref('data','routine'));
+  routine=r.exists()?r.data().days:structuredClone(BASE);
+  (await getDocs(collection(db,'users',u.uid,'logs'))).forEach(d=>logs[d.id]=d.data());
+  render();
+ }catch(e){app.textContent='No se pudieron cargar tus datos. Recargá la página. '+e.message}
+});
+
+const sorted=()=>Object.values(logs).sort((a,b)=>a.date.localeCompare(b.date));
+function last(name){const l=sorted().filter(x=>x.date<date&&x.ex?.[name]).pop();
+ return l?`Última vez (${l.date}): `+l.ex[name].map(s=>`${s.kg||0} kg x ${s.r}`).join(', '):''}
+
+function train(){
+ const d=routine[day],log=logs[date+'_'+day]||{};
+ let h=`<div class="row"><input type="date" id="date" value="${date}"></div><div class="days">${DN.map((n,i)=>`<button data-day="${i}" class="${i==day?'on':''}" style="--c:${COL[i]}">${n}</button>`).join('')}</div><h2>${esc(d.name)}</h2>`;
+ if(d.run)h+=`<div class="card" style="--c:${COL[day]}">${parse(d.ex).map(e=>`<p>${esc(e.n)}: ${esc(e.p)}</p>`).join('')}<div class="row">Minutos totales <input type="number" id="min" value="${log.min||''}"></div><div class="row">Vuelta al parque (mm:ss) <input id="lap" placeholder="9:30" value="${esc(log.lap||'')}"></div></div>`;
+ else h+=parse(d.ex).map(e=>{const done=log.ex?.[e.n]||[],n=Math.max(parseInt(e.p)||3,done.length);
+  return`<div class="card ex" style="--c:${COL[day]}" data-n="${esc(e.n)}"><h3>${esc(e.n)}</h3><small>${esc(e.p)}. ${esc(last(e.n))}</small>${Array.from({length:n},(_,i)=>`<div class="row set">${i+1} <input type="number" step="any" min="0" placeholder="kg" value="${done[i]?.kg??''}"><input type="number" min="0" placeholder="reps" value="${done[i]?.r??''}"></div>`).join('')}</div>`}).join('');
+ return h+`<p id="msg">${msg||'Se guarda solo al completar cada dato.'}</p>`;
+}
+
+function save(){
+ const id=date+'_'+day,log={date,day,ex:{...logs[id]?.ex}};
+ if(routine[day].run){const lap=document.getElementById('lap').value.trim();
+  if(lap&&!/^\d{1,2}:[0-5]\d$/.test(lap)){document.getElementById('msg').textContent='Escribí la vuelta como minutos:segundos, por ejemplo 9:30.';return}
+  log.lap=lap;log.min=+document.getElementById('min').value||0}
+ app.querySelectorAll('.ex').forEach(c=>{
+  const sets=[...c.querySelectorAll('.set')].map(s=>{const[k,r]=s.querySelectorAll('input');return{kg:+k.value||0,r:+r.value||0}}).filter(s=>s.r);
+  if(sets.length)log.ex[c.dataset.n]=sets;else delete log.ex[c.dataset.n]});
+ if(Object.keys(log.ex).length||log.lap||log.min){logs[id]=log;setDoc(ref('logs',id),log).catch(fail)}
+ else{delete logs[id];deleteDoc(ref('logs',id)).catch(fail)}
+ document.getElementById('msg').textContent='Guardado.';
+}
+
+function chart(pts,unit){
+ if(!pts.length)return'<p>Todavía no hay registros.</p>';
+ const v=pts.map(p=>p[1]),lo=Math.min(...v),hi=Math.max(...v),x=i=>pts.length<2?150:10+i*280/(pts.length-1),y=n=>hi==lo?60:105-(n-lo)/(hi-lo)*90;
+ return`<svg viewBox="0 0 300 120"><polyline fill="none" stroke="#2367b8" stroke-width="3" points="${v.map((n,i)=>x(i)+','+y(n))}"/>${v.map((n,i)=>`<circle cx="${x(i)}" cy="${y(n)}" r="4" fill="#c62f36"><title>${pts[i][0]}: ${n.toFixed(1)}</title></circle>`).join('')}</svg><small>Desde ${pts[0][0]}: ${v[0].toFixed(1)} ${unit}. Último: ${v.at(-1).toFixed(1)} ${unit}. Máximo: ${hi.toFixed(1)}, mínimo: ${lo.toFixed(1)}.</small>`;
+}
+
+function stats(){
+ const all=sorted(),names=[...new Set(all.flatMap(l=>Object.keys(l.ex||{})))];
+ if(!names.includes(pick))pick=names[0]||'';
+ const sets=all.filter(l=>l.ex?.[pick]).map(l=>[l.date,l.ex[pick]]);
+ const loaded=sets.some(([,s])=>s.some(a=>a.kg));
+ const best=sets.map(([d,s])=>[d,Math.max(...s.map(a=>loaded?a.kg:a.r))]);
+ const laps=all.filter(l=>l.lap).map(l=>{const[m,s]=l.lap.split(':');return[l.date,+m+s/60]});
+ const weeks={};all.forEach(l=>{const d=new Date(l.date+'T12:00');d.setDate(d.getDate()-wd(l.date));const k=d.toLocaleDateString('es-AR');
+  const w=weeks[k]||={n:0,v:0};w.n++;Object.values(l.ex||{}).flat().forEach(s=>w.v+=s.kg*s.r)});
+ return`<h2>Progreso</h2><select id="pick">${names.map(n=>`<option ${n==pick?'selected':''}>${esc(n)}</option>`).join('')}</select>
+ <div class="card"><h3>${loaded?'Peso máximo por sesión':'Repeticiones máximas'}</h3>${chart(best,loaded?'kg':'reps')}</div>
+ <div class="card"><h3>Vuelta al parque (meta 8:00)</h3>${chart(laps,'min decimales')}</div>
+ <div class="card"><h3>Por semana</h3>${Object.entries(weeks).reverse().map(([k,w])=>`<p>Semana del ${k}: ${w.n} entrenos, ${Math.round(w.v)} kg movidos</p>`).join('')||'<p>Todavía no hay registros.</p>'}</div>`;
+}
+
+const edit=()=>`<h2>Tu rutina</h2><p>Un ejercicio por línea: nombre | series x reps. Si cambiás un nombre, su historial queda con el nombre anterior.</p>${routine.map((d,i)=>`<div class="card edit" style="--c:${COL[i]}"><h3>${DN[i]}</h3><input value="${esc(d.name)}"> <label><input type="checkbox" ${d.run?'checked':''}> Es trote</label><textarea rows="6">${esc(d.ex)}</textarea></div>`).join('')}<div class="row"><button id="keep" class="on">Guardar rutina</button><button id="reset">Volver a la original</button></div>`;
+
+function setRoutine(days){routine=days;setDoc(ref('data','routine'),{days}).catch(fail);tab='train';render()}
+
+function render(){
+ app.innerHTML=`<div class="row">${[['train','Entrenar'],['stats','Progreso'],['edit','Rutina']].map(([k,t])=>`<button data-tab="${k}" class="${k==tab?'on':''}">${t}</button>`).join('')}</div>${{train,stats,edit}[tab]()}<p><button id="out">Cerrar sesión</button></p>`;
+}
+app.onclick=e=>{const b=e.target.closest('button');if(!b||!user)return;
+ if(b.dataset.tab){tab=b.dataset.tab;render()}
+ else if(b.dataset.day){day=+b.dataset.day;render()}
+ else if(b.id=='out')signOut(auth);
+ else if(b.id=='keep')setRoutine([...app.querySelectorAll('.edit')].map(c=>{const[n,r]=c.querySelectorAll('input');return{name:n.value,run:r.checked,ex:c.querySelector('textarea').value}}));
+ else if(b.id=='reset'&&confirm('¿Reemplazar tu rutina por la original?'))setRoutine(structuredClone(BASE))};
+app.onchange=e=>{
+ if(e.target.id=='date'){date=e.target.value||today();day=wd(date);render()}
+ else if(e.target.id=='pick'){pick=e.target.value;render()}
+ else if(tab=='train')save()};
+</script></body></html>
